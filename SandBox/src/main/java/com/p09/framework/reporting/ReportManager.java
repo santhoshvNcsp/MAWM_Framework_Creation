@@ -51,7 +51,13 @@ public final class ReportManager {
                             )
                     );
 
+            // NEW: keep the screenshot for the PDF detail pages
+            ReportEngine.recordStepScreenshot(screenshotPath);
+
             if (ReportEngine.getCurrentStep() != null) {
+
+                // NEW: keep the failure message for the PDF detail pages + error summary
+                record(StepStatus.FAIL, message);
 
                 ReportEngine.getCurrentStep()
                         .fail(
@@ -100,7 +106,13 @@ public final class ReportManager {
 
         try {
 
+            // NEW
+            ReportEngine.recordStepScreenshot(screenshotPath);
+
             if (ReportEngine.getCurrentStep() != null) {
+
+                // NEW
+                record(StepStatus.FAIL, message);
 
                 ReportEngine.getCurrentStep()
                         .fail(
@@ -151,6 +163,9 @@ public final class ReportManager {
 
         try {
 
+            // NEW
+            ReportEngine.recordStepScreenshot(screenshotPath);
+
             if (ReportEngine.getCurrentStep() != null) {
 
                 ReportEngine.getCurrentStep()
@@ -175,6 +190,22 @@ public final class ReportManager {
         ReportEngine.flush();
     }
 
+    /**
+     * NEW: copies a log line into the PDF data (and, for failures, the
+     * Error Summary). Extent output is unchanged.
+     */
+    private void record(
+            StepStatus status,
+            String message) {
+
+        ReportEngine.recordStepLog(status.name(), message);
+
+        if (status == StepStatus.FAIL) {
+
+            ReportEngine.recordError(message);
+        }
+    }
+
     private void log(
             StepStatus status,
             String message) {
@@ -182,6 +213,9 @@ public final class ReportManager {
         if (ReportEngine.getCurrentStep() == null) {
             return;
         }
+
+        // NEW
+        record(status, message);
 
         switch (status) {
 
@@ -241,7 +275,13 @@ public final class ReportManager {
                             )
                     );
 
+            // NEW
+            ReportEngine.recordStepScreenshot(screenshotPath);
+
             if (ReportEngine.getCurrentStep() != null) {
+
+                // NEW
+                record(status, message);
 
                 ReportEngine.getCurrentStep()
                         .log(

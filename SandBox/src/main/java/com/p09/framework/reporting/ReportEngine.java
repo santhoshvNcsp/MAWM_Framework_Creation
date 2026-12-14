@@ -3,12 +3,22 @@ package com.p09.framework.reporting;
 import com.aventstack.extentreports.ExtentReports;
 import com.aventstack.extentreports.ExtentTest;
 import com.aventstack.extentreports.reporter.ExtentSparkReporter;
+import com.p09.framework.reporting.SummaryHtmlBuilder.Category;
+import com.p09.framework.reporting.SummaryHtmlBuilder.ErrorRow;
+import com.p09.framework.reporting.SummaryHtmlBuilder.Summary;
 
 import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class ReportEngine {
@@ -70,6 +80,14 @@ public final class ReportEngine {
     private static final ThreadLocal<Long> scenarioStartTimeMillis =
             new ThreadLocal<>();
 
+    // ── NEW: data for the PDF summary page ───────────────────────────────
+    // Start of the whole run (set in initialize()).
+    private static volatile long runStartMillis = System.currentTimeMillis();
+
+    // Failure message -> number of times it occurred (feeds the Error Summary table).
+    private static final Map<String, AtomicInteger> errorCounts =
+            new ConcurrentHashMap<>();
+
     private static String reportPath;
 
     private ReportEngine() {
@@ -97,6 +115,7 @@ public final class ReportEngine {
         extentReports = new ExtentReports();
         extentReports.attachReporter(sparkReporter);
         resetGlobalCounters();
+        runStartMillis = System.currentTimeMillis();
     }
 
     private static void resetGlobalCounters() {
@@ -108,6 +127,8 @@ public final class ReportEngine {
         failedSteps.set(0);
         skippedSteps.set(0);
         recordedScenarioTests.clear();
+        errorCounts.clear();
+        ReportData.reset();
     }
 
     public static void createScenario(String scenarioName) {
@@ -129,6 +150,7 @@ public final class ReportEngine {
         // Count scenarios when their Extent test is created, not when results
         // are recorded. This keeps the total aligned with the report's test list.
         totalScenarios.incrementAndGet();
+        ReportData.startScenario(scenarioName);
     }
 
     public static void createStep(String stepName) {
@@ -137,6 +159,7 @@ public final class ReportEngine {
             return;
         }
         currentStep.set(scenario.createNode(stepName));
+        ReportData.startStep(stepName);
     }
 
     public static ExtentTest getTest() {
@@ -204,6 +227,33 @@ public final class ReportEngine {
         scenarioFailedSteps.remove();
         scenarioSkippedSteps.remove();
         scenarioStartTimeMillis.remove();
+        ReportData.clearThread();
+    }
+
+    /**
+     * NEW: records one failure message for the PDF "Error Summary" table.
+     * Call this from your failure hook (next to markFailureReported()), e.g.
+     * ReportEngine.recordError(throwable.getMessage());
+     */
+    public static void recordError(String message) {
+        String key = (message == null || message.isBlank())
+                ? "Unknown error"
+                : message.lines().findFirst().orElse(message).trim();
+        if (key.length() > 80) {
+            key = key.substring(0, 80);
+        }
+        errorCounts.computeIfAbsent(key, k -> new AtomicInteger())
+                .incrementAndGet();
+    }
+
+    /** NEW: adds a log line to the current step in the PDF detail pages. */
+    public static void recordStepLog(String level, String message) {
+        ReportData.log(level, message);
+    }
+
+    /** NEW: attaches a screenshot file to the current step in the PDF detail pages. */
+    public static void recordStepScreenshot(String path) {
+        ReportData.screenshot(path);
     }
 
     public static void recordStepResult(
@@ -211,6 +261,12 @@ public final class ReportEngine {
 
         totalSteps.incrementAndGet();
         scenarioTotalSteps.set(scenarioTotalSteps.get() + 1);
+
+        ReportData.endStep(switch (status) {
+            case PASSED -> ReportData.State.PASSED;
+            case FAILED, AMBIGUOUS -> ReportData.State.FAILED;
+            default -> ReportData.State.SKIPPED;
+        });
 
         switch (status) {
             case PASSED -> {
@@ -238,6 +294,8 @@ public final class ReportEngine {
         if (scenario == null || !recordedScenarioTests.add(scenario)) {
             return;
         }
+
+        ReportData.endScenario(failed);
 
         if (failed) {
             failedScenarios.incrementAndGet();
@@ -322,6 +380,48 @@ public final class ReportEngine {
 
         configureDashboardScript();
         extentReports.flush();
+
+        // NEW: print-friendly summary page + PDF
+        generateSummaryPdf();
+    }
+
+    // ── NEW: summary page + PDF ──────────────────────────────────────────
+    private static Summary buildSummary() {
+        int scenariosTotal = totalScenarios.get();
+        int skippedScenarios = Math.max(0,
+                scenariosTotal - passedScenarios.get() - failedScenarios.get());
+
+        List<ErrorRow> errors = errorCounts.entrySet().stream()
+                .sorted((a, b) -> b.getValue().get() - a.getValue().get())
+                .map(e -> new ErrorRow("Test Failure", e.getKey(), e.getValue().get()))
+                .toList();
+
+        return new Summary(
+                "Automation Execution Results",
+                "MAP Automation",
+                "Environment: " + System.getProperty("env", "N/A"),
+                LocalDate.now().format(
+                        DateTimeFormatter.ofPattern("EEE d MMMM, yyyy", Locale.ENGLISH)),
+                "", // logo: SummaryHtmlBuilder.toDataUri(Path.of("path/to/logo.png"))
+                List.of(
+                        new Category("Scenarios",
+                                passedScenarios.get(), failedScenarios.get(), skippedScenarios),
+                        new Category("Steps",
+                                passedSteps.get(), failedSteps.get(), skippedSteps.get())),
+                errors,
+                System.currentTimeMillis() - runStartMillis);
+    }
+
+    private static void generateSummaryPdf() {
+        try {
+            Path html = Path.of(ReportConstants.REPORT_FOLDER, "execution-summary.html");
+            Path pdf = Path.of(ReportConstants.REPORT_FOLDER, "execution-summary.pdf");
+            Files.writeString(html, SummaryHtmlBuilder.build(buildSummary(), ReportData.scenarios()));
+            HtmlToPdf.convert(html, pdf);
+        } catch (Exception e) {
+            // A PDF problem must never fail the test run.
+            System.err.println("Summary PDF generation failed: " + e.getMessage());
+        }
     }
 
     private static void configureDashboardScript() {

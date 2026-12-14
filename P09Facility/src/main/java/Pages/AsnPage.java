@@ -3496,190 +3496,35 @@ public class AsnPage extends BasePage {
 
 
     // =========================================================
-    // SUGGESTED PUTAWAY - ILPN SEARCH AND SELECTION
+    // SUGGESTED PUTAWAY - ILPN SEARCH AND CREATION
     // =========================================================
 
-    private static final int SUGGESTED_PUTAWAY_ILPN_THRESHOLD = 5;
-    private static final int SUGGESTED_PUTAWAY_CREATE_COUNT = 1;
     private static final int SUGGESTED_PUTAWAY_CREATE_QTY = 1;
 
     /**
-     * Searches available ILPNs for an item. If fewer than five are returned,
-     * creates one ILPN through the existing createIlpnAndInventory API and
-     * refreshes the search. The first refreshed result is selected.
-     *
-     * NOTE: The existing createIlpnAndInventory implementation assigns the
-     * supplied destination location to CurrentLocationId, while this search
-     * filters CurrentLocationId = null. If the created ILPN is therefore not
-     * returned, the newly-created ILPN is used as a fallback for this first
-     * execution so the UI flow can be exercised. This can be revisited after
-     * the first environment run, as requested.
+     * Searches eligible ILPNs for the supplied item.
+     * The search result IDs and header.totalCount are returned/stored
+     * for the Suggested Putaway Cucumber workflow.
      */
-    public String prepareSuggestedPutawayIlpn(
-            String itemId,
-            String reasonCode,
-            String destinationLocation) throws Exception {
+    public List<String> searchSuggestedPutawayIlpns(String itemId)
+            throws Exception {
 
         if (itemId == null || itemId.isBlank()) {
             throw new IllegalArgumentException("Item ID cannot be blank.");
         }
-        if (reasonCode == null || reasonCode.isBlank()) {
-            throw new IllegalArgumentException("Reason Code cannot be blank.");
-        }
-        if (destinationLocation == null || destinationLocation.isBlank()) {
-            throw new IllegalArgumentException("Destination Location cannot be blank.");
-        }
 
-        ScenarioContext.set("SuggestedPutawayItem", itemId.trim());
-        ScenarioContext.set("SuggestedPutawayReasonCode", reasonCode.trim());
-        ScenarioContext.set("SuggestedPutawayDestination", destinationLocation.trim());
-
-        List<String> ilpnCandidates = searchSuggestedPutawayIlpns(itemId.trim());
-        int initialTotalCount = getSuggestedPutawaySearchTotalCount();
-        System.out.println("Suggested Putaway initial ILPN totalCount: " + initialTotalCount);
-
-        String createdIlpn = null;
-        if (initialTotalCount < SUGGESTED_PUTAWAY_ILPN_THRESHOLD) {
-            for (int i = 0; i < SUGGESTED_PUTAWAY_CREATE_COUNT; i++) {
-                createdIlpn = "SUG" + System.currentTimeMillis() + (i + 1);
-                List<InboundItem> items = new ArrayList<>();
-                items.add(new InboundItem(itemId.trim(), String.valueOf(SUGGESTED_PUTAWAY_CREATE_QTY)));
-                List<InboundData> inboundData = new ArrayList<>();
-                inboundData.add(new InboundData(createdIlpn, destinationLocation.trim(), items));
-                String createResponse = createIlpnAndInventory(inboundData);
-                System.out.println("Suggested Putaway ILPN creation response: " + createResponse);
-            }
-
-            // Refresh search after creation as required.
-            ilpnCandidates = searchSuggestedPutawayIlpns(itemId.trim());
-            System.out.println("Suggested Putaway refreshed ILPN candidates: " + ilpnCandidates);
-        }
-
-        if (ilpnCandidates.isEmpty() && createdIlpn != null) {
-            System.out.println("Created ILPN was not returned by CurrentLocationId=null search. "
-                    + "Using the newly created ILPN for this execution: " + createdIlpn);
-            ilpnCandidates.add(createdIlpn);
-        }
-
-        if (ilpnCandidates.isEmpty()) {
-            throw new AssertionError("No ILPNs found for Item ID: " + itemId
-                    + " after search and creation fallback.");
-        }
-
-        List<String> firstThreeCandidates = new ArrayList<>(
-                ilpnCandidates.subList(0, Math.min(3, ilpnCandidates.size())));
-        String selectedIlpn = ilpnCandidates.get(0);
-
-        ScenarioContext.set("SuggestedPutawayILPNCandidates", firstThreeCandidates);
-        ScenarioContext.set("SuggestedPutawayILPN", selectedIlpn);
-        ScenarioContext.set("substituteILPN", selectedIlpn);
-        ScenarioContext.set("substituteLocation", destinationLocation.trim());
-
-        report.addReportStepWithoutScreenshot(
-                StepStatus.PASS,
-                "Suggested Putaway ILPN selected: " + selectedIlpn
-                        + " | Candidates: " + firstThreeCandidates);
-
-        return selectedIlpn;
-    }
-
-    /**
-     * Validates Suggested Putaway using the existing ILPN Inventory UI fields.
-     * This method intentionally validates Current Location ID and Current
-     * Location Type ID only; it does not read API response fields or Previous Location.
-     *
-     * The caller must have the ILPN Inventory list open before invoking this method.
-     */
-    public void verifySuggestedPutawayCurrentLocation(
-            String ilpn,
-            String expectedLocation) throws Exception {
-
-        if (ilpn == null || ilpn.isBlank()
-                || expectedLocation == null || expectedLocation.isBlank()) {
-            throw new IllegalArgumentException(
-                    "ILPN and expected destination location are required for validation.");
-        }
-
-        WebDriverWait locationWait = new WebDriverWait(driver, Duration.ofSeconds(30));
-
-        // Existing ILPN Inventory XPath: identify the selected ILPN's row position.
-        By ilpnIdsLocator = By.xpath("//span[@data-component-id='IlpnId']");
-        List<WebElement> ilpnElements = locationWait.until(
-                ExpectedConditions.presenceOfAllElementsLocatedBy(ilpnIdsLocator));
-
-        int ilpnPosition = -1;
-        for (int i = 0; i < ilpnElements.size(); i++) {
-            String displayedIlpn = ilpnElements.get(i).getText();
-            if (displayedIlpn != null && displayedIlpn.trim().equalsIgnoreCase(ilpn.trim())) {
-                ilpnPosition = i + 1;
-                break;
-            }
-        }
-
-        if (ilpnPosition == -1) {
-            throw new AssertionError(
-                    "ILPN was not found in the ILPN Inventory UI: " + ilpn);
-        }
-
-        // Reuse the same Current Location XPath selectors already used by verifyILPNLocation().
-        By currentLocationLocator = By.xpath(
-                "(//span[@data-component-id='CurrentLocationId'])[" + ilpnPosition + "]");
-        By currentLocationTypeLocator = By.xpath(
-                "(//span[@data-component-id='CurrentLocationTypeId'])[" + ilpnPosition + "]");
-
-        String actualCurrentLocation = locationWait.until(
-                        ExpectedConditions.visibilityOfElementLocated(currentLocationLocator))
-                .getText().trim();
-        String actualCurrentLocationType = locationWait.until(
-                        ExpectedConditions.visibilityOfElementLocated(currentLocationTypeLocator))
-                .getText().trim();
-
-        System.out.println("Suggested Putaway UI validation | ILPN: " + ilpn);
-        System.out.println("Expected Current Location ID: " + expectedLocation);
-        System.out.println("Actual Current Location ID: " + actualCurrentLocation);
-        System.out.println("Actual Current Location Type ID: " + actualCurrentLocationType);
-
-        if (!expectedLocation.trim().equalsIgnoreCase(actualCurrentLocation)) {
-            throw new AssertionError(
-                    "Current Location ID validation failed for ILPN " + ilpn
-                            + ". Expected: " + expectedLocation
-                            + " | Actual: " + actualCurrentLocation);
-        }
-
-        // Existing verifyILPNLocation() validates storage destinations as STORAGE.
-        if (!"STORAGE".equalsIgnoreCase(actualCurrentLocationType)) {
-            throw new AssertionError(
-                    "Current Location Type ID validation failed for ILPN " + ilpn
-                            + ". Expected: STORAGE"
-                            + " | Actual: " + actualCurrentLocationType);
-        }
-
-        report.addReportStepWithScreenshot(
-                StepStatus.PASS,
-                "Suggested Putaway UI validation passed for ILPN " + ilpn
-                        + " | Current Location ID: " + actualCurrentLocation
-                        + " | Current Location Type ID: " + actualCurrentLocationType);
-    }
-
-    private int getSuggestedPutawaySearchTotalCount() {
-        Object count = ScenarioContext.get("SuggestedPutawaySearchTotalCount");
-        if (count == null) {
-            throw new IllegalStateException("SuggestedPutawaySearchTotalCount is missing from ScenarioContext.");
-        }
-        return Integer.parseInt(count.toString());
-    }
-
-    private List<String> searchSuggestedPutawayIlpns(String itemId) throws Exception {
         String token = getAccessToken();
         String baseUrl = ConfigManager.get("postmanUrl");
+
         if (baseUrl == null || baseUrl.isBlank()) {
             throw new IllegalArgumentException("postmanUrl is not configured.");
         }
 
         String searchUrl = baseUrl
                 + "/dcinventory/api/dcinventory/ilpn/search";
+
         Map<String, String> requestBody = new HashMap<>();
-        requestBody.put("Query", "ItemId = " + itemId
+        requestBody.put("Query", "ItemId = " + itemId.trim()
                 + " and Status = 3000 and CurrentLocationId = null");
 
         Response response = given()
@@ -3692,37 +3537,239 @@ public class AsnPage extends BasePage {
                 .when()
                 .post(searchUrl);
 
+        System.out.println("Suggested Putaway Search HTTP Status: "
+                + response.statusCode());
+        System.out.println("Suggested Putaway Search Response:");
+        System.out.println(response.asPrettyString());
+
         if (response.statusCode() != 200) {
-            throw new AssertionError("ILPN Search API failed. HTTP Status: "
-                    + response.statusCode() + "\n" + response.asPrettyString());
+            throw new AssertionError(
+                    "Suggested Putaway ILPN Search failed. HTTP Status: "
+                            + response.statusCode() + "\n"
+                            + response.asPrettyString());
         }
 
         String success = response.jsonPath().getString("success");
         if (!"true".equalsIgnoreCase(success)) {
-            throw new AssertionError("ILPN Search API returned success=false.\n"
-                    + response.asPrettyString());
+            throw new AssertionError(
+                    "Suggested Putaway ILPN Search returned success=false.\n"
+                            + response.asPrettyString());
         }
 
-        List<Map<String, Object>> data = response.jsonPath().getList("data");
+        List<Map<String, Object>> data =
+                response.jsonPath().getList("data");
         List<String> ilpnIds = new ArrayList<>();
+
         if (data != null) {
             for (Map<String, Object> record : data) {
                 Object id = record.get("IlpnId");
                 if (id != null && !id.toString().isBlank()) {
-                    ilpnIds.add(id.toString());
+                    ilpnIds.add(id.toString().trim());
                 }
             }
         }
 
-        String totalCount = response.jsonPath().getString("header.totalCount");
+        String totalCount =
+                response.jsonPath().getString("header.totalCount");
         if (totalCount == null || totalCount.isBlank()) {
-            throw new AssertionError("ILPN Search response did not contain header.totalCount.\n"
-                    + response.asPrettyString());
+            throw new AssertionError(
+                    "Suggested Putaway Search response does not contain "
+                            + "header.totalCount.\n"
+                            + response.asPrettyString());
         }
-        ScenarioContext.set("SuggestedPutawaySearchTotalCount", Integer.parseInt(totalCount));
-        System.out.println("ILPN Search totalCount: " + totalCount);
-        System.out.println("ILPN Search response: " + response.asPrettyString());
+
+        int count;
+        try {
+            count = Integer.parseInt(totalCount.trim());
+        } catch (NumberFormatException e) {
+            throw new AssertionError(
+                    "Invalid header.totalCount value: " + totalCount, e);
+        }
+
+        ScenarioContext.set("SuggestedPutawaySearchTotalCount", count);
+        ScenarioContext.set("SuggestedPutawaySearchILPNs", new ArrayList<>(ilpnIds));
+
+        System.out.println("Suggested Putaway totalCount: " + count);
+        System.out.println("Suggested Putaway ILPN IDs: " + ilpnIds);
+
         return ilpnIds;
+    }
+
+    /** Reads the totalCount saved by the most recent search. */
+    public int getSuggestedPutawaySearchTotalCount() {
+        Object count =
+                ScenarioContext.get("SuggestedPutawaySearchTotalCount");
+
+        if (count == null) {
+            throw new IllegalStateException(
+                    "SuggestedPutawaySearchTotalCount is missing from ScenarioContext. "
+                            + "Execute the search API first.");
+        }
+
+        return Integer.parseInt(count.toString());
+    }
+
+    /**
+     * Creates one ILPN specifically for Suggested Putaway.
+     * This method intentionally does not call or modify the existing
+     * createIlpnAndInventory() implementation.
+     *
+     * CurrentLocationId = null, so the ILPN can match the search query.
+     * LocnId and Inventory.LocationId = destinationLocation.
+     */
+    public String createSuggestedPutawayIlpn(
+            String itemId,
+            String destinationLocation) throws Exception {
+
+        if (itemId == null || itemId.isBlank()) {
+            throw new IllegalArgumentException("Item ID cannot be blank.");
+        }
+        if (destinationLocation == null || destinationLocation.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Destination location cannot be blank.");
+        }
+
+        itemId = itemId.trim();
+        destinationLocation = destinationLocation.trim();
+
+        String ilpn = "SUG" + System.currentTimeMillis();
+        String token = getAccessToken();
+        String baseUrl = ConfigManager.get("postmanUrl");
+
+        if (baseUrl == null || baseUrl.isBlank()) {
+            throw new IllegalArgumentException("postmanUrl is not configured.");
+        }
+
+        String createUrl = baseUrl
+                + "/dcinventory/api/dcinventory/ilpn/createIlpnAndInventory";
+        String expirationDate = LocalDate.now().plusMonths(1).toString();
+
+        // Inventory record.
+        Map<String, Object> inventory = new HashMap<>();
+        inventory.put("OnHand", SUGGESTED_PUTAWAY_CREATE_QTY);
+        inventory.put("InventoryContainerTypeId", "ILPN");
+        inventory.put("IlpnId", ilpn);
+        inventory.put("ExpirationDate", expirationDate);
+        inventory.put("LocationId", destinationLocation);
+        inventory.put("InventoryContainerId", ilpn);
+        inventory.put("ItemId", itemId);
+
+        List<Map<String, Object>> inventoryList = new ArrayList<>();
+        inventoryList.add(inventory);
+
+        // ILPN record.
+        Map<String, Object> ilpnObject = new HashMap<>();
+        ilpnObject.put("Status", 3000);
+        ilpnObject.put("Organization", "P09");
+        ilpnObject.put("IlpnTypeId", "ILPN");
+        ilpnObject.put("IlpnId", ilpn);
+        ilpnObject.put("PhysicalEntityCodeId", "ILPN");
+        ilpnObject.put("EstimatedWeight", 630.0);
+        ilpnObject.put("CurrentLocationId", null);
+        ilpnObject.put("LocnId", destinationLocation);
+        ilpnObject.put("LpnFacilityStatus", 30);
+        ilpnObject.put("Volume", 37.777);
+        ilpnObject.put("Inventory", inventoryList);
+
+        // Existing createIlpnAndInventory API accepts a list of ILPN objects.
+        List<Map<String, Object>> requestBody = new ArrayList<>();
+        requestBody.add(ilpnObject);
+
+        System.out.println("==========================================");
+        System.out.println("SUGGESTED PUTAWAY ILPN CREATION");
+        System.out.println("ILPN: " + ilpn);
+        System.out.println("Item: " + itemId);
+        System.out.println("Destination: " + destinationLocation);
+        System.out.println("Request Body: " + requestBody);
+        System.out.println("==========================================");
+
+        Response response = given()
+                .header("Authorization", token)
+                .header("Content-Type", "application/json")
+                .header("selectedOrganization", "P09")
+                .header("selectedLocation", "P09")
+                .header("selectedBusinessUnit", "P09")
+                .body(requestBody)
+                .when()
+                .post(createUrl);
+
+        System.out.println("Suggested Putaway Create HTTP Status: "
+                + response.statusCode());
+        System.out.println(response.asPrettyString());
+
+        if (response.statusCode() != 200) {
+            throw new AssertionError(
+                    "Suggested Putaway ILPN creation failed."
+                            + "\nILPN: " + ilpn
+                            + "\nHTTP Status: " + response.statusCode()
+                            + "\nResponse: " + response.asPrettyString());
+        }
+
+        String success = response.jsonPath().getString("success");
+        if (success != null && !"true".equalsIgnoreCase(success)) {
+            throw new AssertionError(
+                    "Suggested Putaway ILPN creation returned success=false.\n"
+                            + response.asPrettyString());
+        }
+
+        ScenarioContext.set("SuggestedPutawayCreatedILPN", ilpn);
+        report.addReportStepWithoutScreenshot(
+                StepStatus.PASS,
+                "Suggested Putaway ILPN creation request completed"
+                        + " | ILPN: " + ilpn
+                        + " | Item: " + itemId
+                        + " | Destination: " + destinationLocation);
+
+        return ilpn;
+    }
+
+    /**
+     * Performs the initial search. Creates exactly one ILPN only when
+     * the initial totalCount is zero, then executes the search again.
+     * It never falls back to an ILPN ID that search did not return.
+     */
+    public List<String> prepareSuggestedPutawayIlpns(
+            String itemId,
+            String destinationLocation) throws Exception {
+
+        if (itemId == null || itemId.isBlank()) {
+            throw new IllegalArgumentException("Item ID cannot be blank.");
+        }
+        if (destinationLocation == null || destinationLocation.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Destination location cannot be blank.");
+        }
+
+        ScenarioContext.set("SuggestedPutawayItem", itemId.trim());
+        ScenarioContext.set(
+                "SuggestedPutawayDestination", destinationLocation.trim());
+
+        List<String> ilpns = searchSuggestedPutawayIlpns(itemId);
+        int totalCount = getSuggestedPutawaySearchTotalCount();
+
+        System.out.println(
+                "Initial Suggested Putaway totalCount: " + totalCount);
+
+        if (totalCount == 0) {
+            System.out.println(
+                    "No eligible ILPNs found. Creating exactly one ILPN.");
+
+            createSuggestedPutawayIlpn(itemId, destinationLocation);
+
+            // Re-run the same search. Do not use the created ID as a fallback.
+            ilpns = searchSuggestedPutawayIlpns(itemId);
+            totalCount = getSuggestedPutawaySearchTotalCount();
+
+            if (totalCount == 0 || ilpns.isEmpty()) {
+                throw new AssertionError(
+                        "Suggested Putaway ILPN was created, but the subsequent "
+                                + "search returned no eligible ILPNs. Created ILPN: "
+                                + ScenarioContext.getString(
+                                "SuggestedPutawayCreatedILPN"));
+            }
+        }
+
+        return ilpns;
     }
 
 }
