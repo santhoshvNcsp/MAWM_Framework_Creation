@@ -2,6 +2,7 @@ package stepdefinitions;
 
 import Pages.AsnPage;
 import Pages.ItemDetails;
+import Pages.MUPPage;
 import com.p09.framework.context.ScenarioContext;
 import context.ASNData;
 import context.ILPNData;
@@ -15,6 +16,7 @@ import java.util.List;
 public class ASNOperations {
 
     AsnPage asnPage = new AsnPage();
+    MUPPage mupPage = new MUPPage();
     @When("user navigates to {string} page")
     public void navigateToASN(String uiName) throws InterruptedException {
         asnPage.navigateToAnyUi(uiName);
@@ -850,5 +852,57 @@ public class ASNOperations {
         );
     }
 
+
+
+    // =========================================================
+    // SUGGESTED PUTAWAY
+    // =========================================================
+
+    @When("user performs Suggested Putaway for item {string} with reason code {string} and destination location {string}")
+    public void performSuggestedPutaway(
+            String itemId,
+            String reasonCode,
+            String destinationLocation) throws Exception {
+
+        String ilpn = asnPage.prepareSuggestedPutawayIlpn(
+                itemId,
+                reasonCode,
+                destinationLocation
+        );
+        ScenarioContext.set("SuggestedPutawayILPN", ilpn);
+        ScenarioContext.set("SuggestedPutawayDestination", destinationLocation);
+
+        mupPage.suggestedPutaway(
+                ilpn,
+                destinationLocation,
+                reasonCode
+        );
+    }
+
+    @Then("ILPN should be successfully put away")
+    public void verifySuggestedPutawayCompleted() {
+        String ilpn = (String) ScenarioContext.get("SuggestedPutawayILPN");
+        String location = (String) ScenarioContext.get("SuggestedPutawayDestination");
+        String reasonCode = (String) ScenarioContext.get("SuggestedPutawayReasonCode");
+
+        if (ilpn == null || ilpn.isBlank()
+                || location == null || location.isBlank()
+                || reasonCode == null || reasonCode.isBlank()) {
+            throw new AssertionError("Suggested Putaway context values are missing.");
+        }
+
+        try {
+            // This validation uses the existing Current Location UI XPath fields.
+            // Ensure the ILPN Inventory list is the active page before this Then step.
+            asnPage.verifySuggestedPutawayCurrentLocation(ilpn, location);
+        } catch (Exception e) {
+            throw new AssertionError("Suggested Putaway current-location UI validation failed.", e);
+        }
+
+        System.out.println("Suggested Putaway completed and current location validated."
+                + " ILPN=" + ilpn
+                + " | Reason Code=" + reasonCode
+                + " | Destination Location=" + location);
+    }
 
 }

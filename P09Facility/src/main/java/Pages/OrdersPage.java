@@ -1001,12 +1001,14 @@ public class OrdersPage extends BasePage {
                 clickMoreOrders
         );
 
-        Thread.sleep(2000);
+        Thread.sleep(4000);
 
 
         // =====================================================
         // RUN WAVE
         // =====================================================
+        hover(runWavesFromOrders);
+        Thread.sleep(2000);
 
         if (!isDisplayed(
                 runWavesFromOrders

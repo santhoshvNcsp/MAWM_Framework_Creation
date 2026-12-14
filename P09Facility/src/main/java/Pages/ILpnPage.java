@@ -1,6 +1,8 @@
 
 package Pages;
 
+import com.p09.framework.context.ScenarioContext;
+
 import com.p09.framework.pages.BasePage;
 import com.p09.framework.reporting.StepStatus;
 
@@ -436,6 +438,404 @@ public class ILpnPage extends BasePage {
                         " ILPNs and their locations across all pages."
         );
     }
+    // =========================================================
+    // SUGGESTED PUTAWAY UI FILTER AND VERIFICATION
+    // =========================================================
+
+    /**
+     * Navigates to the ILPNs UI, filters the ILPN selected for Suggested
+     * Putaway, and verifies its displayed location using the existing
+     * ILPN result verification implementation.
+     */
+    public void filterAndVerifySuggestedPutawayILPN(
+            Map<String, String> expectedLocationMap
+    ) throws InterruptedException {
+
+        if (expectedLocationMap == null
+                || expectedLocationMap.isEmpty()) {
+
+            throw new IllegalStateException(
+                    "Suggested Putaway ILPN/location map is null or empty. " +
+                            "Ensure the selected ILPN and destination were stored in ScenarioContext."
+            );
+        }
+
+        validateExpectedData(expectedLocationMap);
+
+        // Keep Suggested Putaway navigation and verification independent.
+        navigateToILpns();
+
+        List<String> expectedIlpns =
+                new ArrayList<>(expectedLocationMap.keySet());
+
+        String filterValue = String.join(",", expectedIlpns);
+
+        System.out.println("Suggested Putaway ILPNs to filter: " + filterValue);
+
+        WebDriverWait localWait =
+                new WebDriverWait(driver, Duration.ofSeconds(60));
+
+        localWait.ignoring(StaleElementReferenceException.class);
+
+        // Wait for the filter field.
+        localWait.until(
+                ExpectedConditions.visibilityOf(filterILpn)
+        );
+
+        // Enter the comma-separated ILPN list.
+        click(filterILpn);
+
+        filterILpn.sendKeys(Keys.chord(Keys.CONTROL, "a"));
+        filterILpn.sendKeys(Keys.BACK_SPACE);
+
+        type(filterILpn, filterValue);
+
+        pressEnter(filterILpn);
+
+        // Wait for the filtered results to load.
+        localWait.until(
+                ExpectedConditions.visibilityOfElementLocated(
+                        SHOWING_RECORDS
+                )
+        );
+
+        // Framework reporting: no screenshot.
+        report.addReportStepWithScreenshot(
+                StepStatus.PASS,
+                "Filtered Suggested Putaway ILPNs successfully: " + expectedIlpns.size()
+        );
+
+
+        // =====================================================
+        // VERIFY FILTERED RESULT COUNT
+        // =====================================================
+
+        int expectedTotal = expectedIlpns.size();
+
+        localWait.until(webDriver -> {
+            try {
+                String footerText =
+                        webDriver.findElement(SHOWING_RECORDS)
+                                .getText()
+                                .trim();
+
+                Integer total = getTotalRecordCount(footerText);
+
+                return total != null && total == expectedTotal;
+
+            } catch (StaleElementReferenceException
+                     | NoSuchElementException e) {
+
+                return false;
+            }
+        });
+        Set<String> verifiedIlpns = new LinkedHashSet<>();
+
+        while (true) {
+            String footerText = localWait.until(
+                    ExpectedConditions.visibilityOfElementLocated(
+                            SHOWING_RECORDS
+                    )
+            ).getText().trim();
+
+            RecordsPageInfo pageInfo =
+                    parseRecordsPageInfo(footerText);
+
+
+            // Confirm the filtered result count.
+            if (pageInfo.totalRecords != expectedTotal) {
+
+                throw new AssertionError(
+                        "Filtered result count mismatch. Expected " +
+                                expectedTotal + " records, but UI shows " +
+                                pageInfo.totalRecords +
+                                ". Footer: " + footerText
+                );
+            }
+
+
+            // Get the ILPN IDs displayed on the current page.
+            List<WebElement> visibleIlpnElements =
+                    localWait.until(
+                            ExpectedConditions.presenceOfAllElementsLocatedBy(
+                                    ILPN_RESULT_IDS
+                            )
+                    );
+
+            if (visibleIlpnElements.isEmpty()) {
+
+                throw new AssertionError(
+                        "No ILPN result rows were displayed."
+                );
+            }
+
+
+            // =================================================
+            // VERIFY EACH VISIBLE ILPN
+            // =================================================
+
+            for (int row = 1;
+                 row <= visibleIlpnElements.size();
+                 row++) {
+
+                String actualIlpn = getTextFromLocator(
+                        localWait,
+                        By.xpath(
+                                "(//span[@data-component-id='IlpnId'])[" +
+                                        row + "]"
+                        )
+                );
+
+                if (actualIlpn.isBlank()) {
+
+                    throw new AssertionError(
+                            "Blank ILPN ID found in visible row " + row
+                    );
+                }
+
+                if (!expectedLocationMap.containsKey(actualIlpn)) {
+
+                    throw new AssertionError(
+                            "Unexpected ILPN displayed in UI: " +
+                                    actualIlpn
+                    );
+                }
+
+                if (!verifiedIlpns.add(actualIlpn)) {
+
+                    throw new AssertionError(
+                            "Duplicate ILPN displayed while processing " +
+                                    "pages: " + actualIlpn
+                    );
+                }
+
+                String expectedLocation =
+                        expectedLocationMap.get(actualIlpn);
+
+                verifyLocationForRow(
+                        localWait,
+                        actualIlpn,
+                        expectedLocation,
+                        row
+                );
+
+                System.out.println(
+                        "Verified ILPN: " + actualIlpn +
+                                " | Expected location: " + expectedLocation
+                );
+            }
+
+
+            // =================================================
+            // CHECK WHETHER ANOTHER PAGE EXISTS
+            // =================================================
+
+            if (pageInfo.endRecord >= pageInfo.totalRecords) {
+
+                System.out.println(
+                        "Reached last ILPN page: " + footerText
+                );
+
+                break;
+            }
+
+
+            // =================================================
+            // CLICK NEXT PAGE
+            // =================================================
+
+            String previousFooter = footerText;
+
+            WebElement nextButton = localWait.until(
+                    ExpectedConditions.elementToBeClickable(
+                            NEXT_PAGE_BUTTON
+                    )
+            );
+
+            String ariaDisabled =
+                    nextButton.getAttribute("aria-disabled");
+
+            if (!nextButton.isEnabled()
+                    || "true".equalsIgnoreCase(ariaDisabled)) {
+
+                throw new AssertionError(
+                        "More ILPN records remain, but the Next Page " +
+                                "button is disabled. Footer: " + footerText
+                );
+            }
+
+            // Use the framework's click method.
+            click(nextButton);
+
+
+            // =================================================
+            // WAIT FOR THE NEXT PAGE TO LOAD
+            // =================================================
+
+            localWait.until(webDriver -> {
+                try {
+                    String updatedFooter =
+                            webDriver.findElement(SHOWING_RECORDS)
+                                    .getText()
+                                    .trim();
+
+                    return !updatedFooter.equals(previousFooter);
+
+                } catch (StaleElementReferenceException
+                         | NoSuchElementException e) {
+
+                    return false;
+                }
+            });
+
+            String updatedFooter = localWait.until(
+                    ExpectedConditions.visibilityOfElementLocated(
+                            SHOWING_RECORDS
+                    )
+            ).getText().trim();
+
+            System.out.println(
+                    "Navigated to next ILPN page: " + updatedFooter
+            );
+        }
+
+
+        // =====================================================
+        // FINAL COMPLETENESS CHECK
+        // =====================================================
+
+        if (verifiedIlpns.size() != expectedTotal) {
+
+            Set<String> missingIlpns =
+                    new LinkedHashSet<>(expectedIlpns);
+
+            missingIlpns.removeAll(verifiedIlpns);
+
+            throw new AssertionError(
+                    "Not all expected ILPNs were verified. " +
+                            "Missing ILPNs: " + missingIlpns
+            );
+        }
+
+        System.out.println(
+                "Successfully verified all " +
+                        verifiedIlpns.size() +
+                        " ILPNs and their locations."
+        );
+
+        report.addReportStepWithoutScreenshot(
+                StepStatus.PASS,
+                "Successfully verified all " +
+                        verifiedIlpns.size() +
+                        " Suggested Putaway ILPNs and their locations across all pages."
+        );
+    }
+
+    // =========================================================
+    // VALIDATE SUBSTITUTE LOCATION FOR A CASE-PICK ILPN
+    // =========================================================
+
+    /**
+     * Filters the substituted ILPN and validates its Previous Location.
+     * Case-pick substitution is specifically checked against the previous
+     * location fields on the ILPN inventory page.
+     */
+    public void validateILPNLocation() throws InterruptedException {
+
+        String ilpn = ScenarioContext.getString("substituteILPN");
+        String expectedLocation = ScenarioContext.getString("substituteLocation");
+
+        if (ilpn == null || ilpn.isBlank()) {
+            throw new IllegalStateException(
+                    "substituteILPN was not found in ScenarioContext.");
+        }
+        if (expectedLocation == null || expectedLocation.isBlank()) {
+            throw new IllegalStateException(
+                    "substituteLocation was not found in ScenarioContext.");
+        }
+
+        // Navigate using the existing ILPN page navigation method.
+        navigateToILpns();
+
+        // Filter the requested ILPN.
+        type(filterILpn, ilpn);
+        Thread.sleep(2000);
+        pressEnter(filterILpn);
+        Thread.sleep(3000);
+
+        // Wait until the requested ILPN appears in the filtered results.
+        wait.until(webDriver -> {
+            try {
+                List<WebElement> results = webDriver.findElements(ILPN_RESULT_IDS);
+                for (WebElement result : results) {
+                    String resultIlpn = result.getText();
+                    if (resultIlpn != null && ilpn.equalsIgnoreCase(resultIlpn.trim())) {
+                        return true;
+                    }
+                }
+                return false;
+            } catch (StaleElementReferenceException | NoSuchElementException e) {
+                return false;
+            }
+        });
+
+        // Resolve the exact row containing the requested ILPN.
+        List<WebElement> ilpnElements = driver.findElements(ILPN_RESULT_IDS);
+        int matchingRow = -1;
+
+        for (int index = 0; index < ilpnElements.size(); index++) {
+            String actualIlpn = getText(ilpnElements.get(index));
+            if (actualIlpn != null && ilpn.equalsIgnoreCase(actualIlpn.trim())) {
+                matchingRow = index + 1;
+                break;
+            }
+        }
+
+        if (matchingRow == -1) {
+            throw new AssertionError(
+                    "ILPN was not found after filtering: " + ilpn);
+        }
+
+        // Case-pick validation: verify Previous Location, not Current Location.
+        String actualPreviousLocation = getTextFromLocator(
+                wait,
+                By.xpath(
+                        "(//span[@data-component-id='PreviousLocationId'])[" +
+                                matchingRow + "]"
+                )
+        );
+
+        String actualPreviousDisplayLocation = getTextFromLocator(
+                wait,
+                By.xpath(
+                        "(//span[@data-component-id='PreviousDisplayLocation'])[" +
+                                matchingRow + "]"
+                )
+        );
+
+        if (!expectedLocation.equalsIgnoreCase(actualPreviousLocation)
+                || !expectedLocation.equalsIgnoreCase(actualPreviousDisplayLocation)) {
+
+            throw new AssertionError(
+                    "Previous Location validation failed for ILPN: " + ilpn
+                            + " | Expected Location: " + expectedLocation
+                            + " | Previous Location: " + actualPreviousLocation
+                            + " | Previous Display Location: " + actualPreviousDisplayLocation
+            );
+        }
+
+        System.out.println(
+                "Previous Location validated successfully for ILPN: " + ilpn
+                        + " | Location: " + expectedLocation
+        );
+
+        report.addReportStepWithScreenshot(
+                StepStatus.PASS,
+                "Previous Location validated successfully for ILPN: " + ilpn
+                        + " | Location: " + expectedLocation
+        );
+    }
+
     private void validateExpectedData(
             Map<String, String> expectedLocationMap
     ) {
@@ -490,7 +890,7 @@ public class ILpnPage extends BasePage {
         boolean validateCurrent =
                 expectedLocation.contains("R")
                         || expectedLocation.contains("B")
-                ||expectedLocation.contains("E");
+                        ||expectedLocation.contains("E");
 
         boolean validatePrevious =
                 expectedLocation.contains("A");

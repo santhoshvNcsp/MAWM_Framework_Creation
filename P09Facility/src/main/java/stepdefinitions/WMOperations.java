@@ -1,11 +1,16 @@
 package stepdefinitions;
 
+import Pages.ILpnPage;
 import Pages.MUPPage;
 import io.cucumber.java.en.And;
+import io.cucumber.java.en.Given;
+import io.cucumber.java.en.Then;
+import io.cucumber.java.en.When;
 
 public class WMOperations {
 
     private final MUPPage mupPage = new MUPPage();
+    private final ILpnPage ilpnPage = new ILpnPage();
 
     @And("user completes {string} with ASN {string} Item {string} Units {string}")
     public void userCompletesWithAsnItemUnits(
@@ -22,6 +27,21 @@ public class WMOperations {
         throw new IllegalArgumentException(
                 "Unsupported transaction for ASN/Item/Units: " + transaction
         );
+    }
+
+    @When("user completes the Substitute Location process with ILPN {string}, Location {string} and ReasonCode {string}")
+    public void userCompletesSubstituteLocation(
+            String ilpn,
+            String location,
+            String reasonCode) throws InterruptedException {
+
+        mupPage.substituteLocation(ilpn, location, reasonCode);
+    }
+
+    @Then("user validates the ILPN Location")
+    public void userValidatesILPNLocation() throws InterruptedException {
+
+        ilpnPage.validateILPNLocation();
     }
 
     @And("user completes {string}")
@@ -63,18 +83,17 @@ public class WMOperations {
             case "PalletizeILPN":
                 System.out.println("Starting palletization and parent-LPN validation");
                 mupPage.palletizeILPN();
-//                mupPage.performPutaway();
+                // mupPage.performPutaway();
                 System.out.println(
                         "Palletization and parent-LPN validation completed"
                 );
-
                 break;
 
             case "PalletPutaway":
                 System.out.println(
                         "Starting pallet putaway and ILPN location validation"
                 );
-//                mupPage.palletPutaway();
+                // mupPage.palletPutaway();
                 mupPage.performPutaway();
                 System.out.println(
                         "Pallet putaway and ILPN location validation completed"
@@ -105,5 +124,10 @@ public class WMOperations {
                         "Unknown transaction: " + process
                 );
         }
+    }
+    @Given("user navigates to WM Mobile")
+    public void userNavigatesToWMMobile() throws InterruptedException {
+
+        mupPage.navigateToWMMobile();
     }
 }

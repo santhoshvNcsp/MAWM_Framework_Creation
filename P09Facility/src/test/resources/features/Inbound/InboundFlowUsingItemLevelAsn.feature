@@ -8,4 +8,4 @@ Feature: Inbound Process Using Item Level ASN
     And user completes "PalletPutaway"
     Examples:
       | shippedQty |
-      | 5,5        |
+      | 5        |

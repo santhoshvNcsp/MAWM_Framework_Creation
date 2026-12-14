@@ -88,6 +88,7 @@ public class MUPPage extends BasePage {
     @FindBy(xpath = "//input[@placeholder='Scan iLPN']")
     public WebElement scanILPN;
 
+
     @FindBy(xpath = "//span[@data-component-id='VendorId']")
     public WebElement vendorId;
 
@@ -6291,4 +6292,218 @@ public class MUPPage extends BasePage {
 
         System.out.println("E2E WM Mobile picking completed for Wave: " + waveNumber);
     }
+
+    // =========================================================
+    // SUBSTITUTE LOCATION - SYSTEM DIRECTED PUTAWAY
+    // =========================================================
+
+    private final By substituteLocationButton =
+            By.xpath("//span[text()='Substitute Location']");
+
+    private final By substituteReasonCodeField =
+            By.xpath("//input[@placeholder='Enter Reason Code']");
+
+    private final By substituteScanLocationField =
+            By.xpath("//input[@placeholder='Scan Location']");
+
+    /**
+     * Opens WM Mobile, completes 190 System Directed Putaway substitution,
+     * and stores the ILPN/location values for the subsequent ILPN-page check.
+     */
+    public void substituteLocation(
+            String ilpn,
+            String location,
+            String reasonCode) throws InterruptedException {
+
+        if (ilpn == null || ilpn.isBlank()) {
+            throw new IllegalArgumentException("ILPN cannot be null or blank.");
+        }
+        if (location == null || location.isBlank()) {
+            throw new IllegalArgumentException("Substitute location cannot be null or blank.");
+        }
+        if (reasonCode == null || reasonCode.isBlank()) {
+            throw new IllegalArgumentException("Reason code cannot be null or blank.");
+        }
+
+        String parentWindowId = driver.getWindowHandle();
+        ScenarioContext.set("parentWindowId", parentWindowId);
+        boolean wmMobileOpened = false;
+
+        try {
+            // Open WM Mobile from the application menu.
+            click(menuToggleButton);
+            Thread.sleep(2000);
+
+            type(searchBarInLandingPage, "WM Mobile");
+            Thread.sleep(2000);
+
+            click(clickWmMobileFromMenu);
+            waitForPageLoad();
+            Thread.sleep(5000);
+
+            // Switch to the WM Mobile child window.
+            for (String handle : driver.getWindowHandles()) {
+                if (!handle.equals(parentWindowId)) {
+                    driver.switchTo().window(handle);
+                    wmMobileOpened = true;
+                    break;
+                }
+            }
+
+            if (!wmMobileOpened) {
+                throw new IllegalStateException(
+                        "WM Mobile window was not opened successfully.");
+            }
+
+            // Search and open 190 System Directed Putaway.
+            // Search and open 190 System Directed Putaway.
+            click(searchBarInWmMobile);
+            type(searchBarInWmMobile, "190 System Directed Putaway");
+
+            wait.until(ExpectedConditions.elementToBeClickable(click190SD));
+            click(click190SD);
+
+            report.addReportStepWithScreenshot(
+                    StepStatus.PASS,
+                    "Opened 190 System Directed Putaway in WM Mobile."
+            );
+
+            // Scan the ILPN.
+            type(scanContainer, ilpn);
+            pressEnter(scanContainer);
+            Thread.sleep(3000);
+
+            report.addReportStepWithScreenshot(
+                    StepStatus.PASS,
+                    "Scanned ILPN in 190 System Directed Putaway: " + ilpn
+            );
+
+            // Allow the system-directed location to populate.
+            Thread.sleep(5000);
+
+            // Open Substitute Location.
+            WebElement substituteButton = wait.until(
+                    ExpectedConditions.elementToBeClickable(substituteLocationButton)
+            );
+            click(substituteButton);
+            Thread.sleep(5000);
+
+            // Enter and validate the reason code before pressing Enter.
+            WebElement reasonCodeElement = wait.until(
+                    ExpectedConditions.visibilityOfElementLocated(substituteReasonCodeField)
+            );
+            type(reasonCodeElement, reasonCode);
+
+            String actualReasonCode = getAttribute(reasonCodeElement, "value");
+            if (!reasonCode.equals(actualReasonCode == null ? null : actualReasonCode.trim())) {
+                throw new AssertionError(
+                        "Reason Code validation failed. Expected: " + reasonCode
+                                + " | Actual: " + actualReasonCode
+                );
+            }
+            report.addReportStepWithScreenshot(
+                    StepStatus.PASS,
+                    "Reason code passed " + reasonCode
+            );
+
+            pressEnter(reasonCodeElement);
+            Thread.sleep(5000);
+
+            // Enter and validate the substitute location before pressing Enter.
+            WebElement locationElement = wait.until(
+                    ExpectedConditions.visibilityOfElementLocated(substituteScanLocationField)
+            );
+            type(locationElement, location);
+
+            String actualLocation = getAttribute(locationElement, "value");
+            if (!location.equals(actualLocation == null ? null : actualLocation.trim())) {
+                throw new AssertionError(
+                        "Substitute Location validation failed. Expected: " + location
+                                + " | Actual: " + actualLocation
+                );
+            }
+            report.addReportStepWithScreenshot(
+                    StepStatus.PASS,
+                    "Substitute Location completed for ILPN: " + ilpn
+                            + " | Reason Code: " + reasonCode
+                            + " | Location: " + location
+            );
+
+            pressEnter(locationElement);
+            Thread.sleep(5000);
+
+            // Keep expected values for the ILPN inventory validation step.
+            ScenarioContext.set("substituteILPN", ilpn);
+            ScenarioContext.set("substituteLocation", location);
+
+
+
+        } finally {
+            // Return to the parent application window so the next step can
+            // navigate to the ILPNs page. Close WM Mobile if it was opened.
+            if (driver.getWindowHandles().contains(parentWindowId)) {
+                if (!driver.getWindowHandle().equals(parentWindowId)) {
+                    driver.close();
+                }
+                driver.switchTo().window(parentWindowId);
+            }
+        }
+    }
+
+    public void navigateToWMMobile() throws InterruptedException {
+
+        String parentWindowId = driver.getWindowHandle();
+        ScenarioContext.set("parentWindowId", parentWindowId);
+
+        click(menuToggleButton);
+        Thread.sleep(2000);
+
+        type(searchBarInLandingPage, "WM Mobile");
+        Thread.sleep(2000);
+
+        click(clickWmMobileFromMenu);
+        waitForPageLoad();
+
+        wait.until(currentDriver ->
+                currentDriver.getWindowHandles().size() > 1
+        );
+
+        for (String handle : driver.getWindowHandles()) {
+            if (!handle.equals(parentWindowId)) {
+                driver.switchTo().window(handle);
+                waitForPageLoad();
+                Thread.sleep(2000);
+                return;
+            }
+        }
+
+        throw new IllegalStateException("WM Mobile window was not opened.");
+    }
+
+
+    /**
+     * Suggested Putaway uses the same WM Mobile Substitute Location workflow.
+     * Kept separate so the existing substituteLocation implementation and
+     * all other putaway flows remain unchanged.
+     */
+    public void suggestedPutaway(
+            String ilpn,
+            String destinationLocation,
+            String reasonCode) throws InterruptedException {
+
+        if (ilpn == null || ilpn.isBlank()) {
+            throw new IllegalArgumentException("Suggested Putaway ILPN cannot be blank.");
+        }
+        if (destinationLocation == null || destinationLocation.isBlank()) {
+            throw new IllegalArgumentException("Suggested Putaway destination location cannot be blank.");
+        }
+        if (reasonCode == null || reasonCode.isBlank()) {
+            throw new IllegalArgumentException("Suggested Putaway reason code cannot be blank.");
+        }
+
+        // Existing method handles scan, auto-populated suggested location,
+        // Substitute Location, reason code and destination location entry.
+        substituteLocation(ilpn, destinationLocation, reasonCode);
+    }
+
 }
