@@ -2124,7 +2124,7 @@ public class AsnPage extends BasePage {
 
         String expirationDate =
                 LocalDate.now()
-                        .plusMonths(1)
+                        .plusMonths(12)
                         .toString();
 
 
@@ -2421,9 +2421,16 @@ public class AsnPage extends BasePage {
                     // Excel Location
                     // =============================================
 
+//                    inventory.put(
+//                            "LocationId",
+//                            location
+//                    );
                     inventory.put(
                             "LocationId",
-                            location
+                            location == null || location.isBlank()
+                                    || location.equalsIgnoreCase("null")
+                                    ? null
+                                    : location
                     );
 
 

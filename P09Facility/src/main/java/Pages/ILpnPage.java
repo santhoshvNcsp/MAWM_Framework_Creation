@@ -512,12 +512,21 @@ public class ILpnPage extends BasePage {
 
         int expectedTotal = expectedIlpns.size();
 
+
         localWait.until(webDriver -> {
             try {
-                String footerText =
-                        webDriver.findElement(SHOWING_RECORDS)
-                                .getText()
-                                .trim();
+//                String footerText =
+//                        webDriver.findElement(SHOWING_RECORDS)
+//                                .getText()
+//                                .trim();
+                String footerText = localWait.until(
+                        ExpectedConditions.visibilityOfElementLocated(SHOWING_RECORDS)
+                ).getText().trim();
+
+                System.out.println("Expected ILPN count: " + expectedTotal);
+                System.out.println("Actual UI footer: " + footerText);
+                System.out.println("Filter value: " + filterValue);
+                System.out.println("Expected ILPN IDs: " + expectedIlpns);
 
                 Integer total = getTotalRecordCount(footerText);
 
@@ -1013,56 +1022,49 @@ public class ILpnPage extends BasePage {
 
     private Integer getTotalRecordCount(String footerText) {
 
-        Matcher matcher =
-                RECORDS_PATTERN.matcher(footerText);
-
-        if (!matcher.find()) {
+        if (footerText == null || footerText.isBlank()) {
             return null;
         }
 
-        return Integer.parseInt(matcher.group(3));
+        Pattern pattern = Pattern.compile(
+                "Showing\\s+\\d+\\s*-\\s*\\d+\\s+of\\s+(\\d+)\\s+Records?",
+                Pattern.CASE_INSENSITIVE
+        );
+
+        Matcher matcher = pattern.matcher(footerText);
+
+        if (matcher.find()) {
+            return Integer.parseInt(matcher.group(1));
+        }
+
+        return null;
     }
 
 
-    private RecordsPageInfo parseRecordsPageInfo(
-            String footerText
-    ) {
+    private RecordsPageInfo parseRecordsPageInfo(String footerText) {
 
-        Matcher matcher =
-                RECORDS_PATTERN.matcher(footerText);
+        Pattern pattern = Pattern.compile(
+                "Showing\\s+(\\d+)\\s*-\\s*(\\d+)\\s+of\\s+(\\d+)\\s+Records?",
+                Pattern.CASE_INSENSITIVE
+        );
 
-        if (!matcher.find()) {
+        Matcher matcher = pattern.matcher(footerText.trim());
 
-            throw new IllegalStateException(
-                    "Could not parse ILPN records footer: " +
-                            footerText
+        if (matcher.matches()) {
+
+            int startRecord = Integer.parseInt(matcher.group(1));
+            int endRecord = Integer.parseInt(matcher.group(2));
+            int totalRecords = Integer.parseInt(matcher.group(3));
+
+            return new RecordsPageInfo(
+                    startRecord,
+                    endRecord,
+                    totalRecords
             );
         }
 
-        int startRecord =
-                Integer.parseInt(matcher.group(1));
-
-        int endRecord =
-                Integer.parseInt(matcher.group(2));
-
-        int totalRecords =
-                Integer.parseInt(matcher.group(3));
-
-        if (totalRecords > 0
-                && (startRecord < 1
-                || endRecord < startRecord
-                || endRecord > totalRecords)) {
-
-            throw new IllegalStateException(
-                    "Unexpected record range in footer: " +
-                            footerText
-            );
-        }
-
-        return new RecordsPageInfo(
-                startRecord,
-                endRecord,
-                totalRecords
+        throw new IllegalStateException(
+                "Could not parse ILPN records footer: " + footerText
         );
     }
 

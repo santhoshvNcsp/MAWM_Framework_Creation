@@ -6482,9 +6482,170 @@ public class MUPPage extends BasePage {
 
 
     /**
-     * Suggested Putaway uses the same WM Mobile Substitute Location workflow.
-     * Kept separate so the existing substituteLocation implementation and
-     * all other putaway flows remain unchanged.
+     * Opens WM Mobile and enters 190 System Directed Putaway once for the
+     * current Suggested Putaway batch. The same transaction remains open while
+     * each ILPN in that batch is processed.
+     */
+    public void startSuggestedPutawaySession() throws InterruptedException {
+        try {
+            navigateToWMMobile();
+
+            String wmMobileWindowId = driver.getWindowHandle();
+            ScenarioContext.set("SuggestedPutawayWmMobileWindow", wmMobileWindowId);
+
+            click(searchBarInWmMobile);
+            type(searchBarInWmMobile, "190 System Directed Putaway");
+
+            wait.until(ExpectedConditions.elementToBeClickable(click190SD));
+            click(click190SD);
+
+            wait.until(ExpectedConditions.elementToBeClickable(scanContainer));
+            report.addReportStepWithScreenshot(
+                    StepStatus.PASS,
+                    "Opened WM Mobile and entered 190 System Directed Putaway for the current batch.");
+        } catch (InterruptedException | RuntimeException e) {
+            closeSuggestedPutawaySession();
+            throw e;
+        }
+    }
+
+    /**
+     * Processes one ILPN inside an already-open Suggested Putaway session.
+     * After the destination location is submitted, waits for the transaction
+     * to return to the Scan Container screen before the next ILPN is scanned.
+     */
+
+    public void processSuggestedPutawayILPN(
+            String ilpn,
+            String destinationLocation,
+            String reasonCode) throws InterruptedException {
+
+        if (ilpn == null || ilpn.isBlank()) {
+            throw new IllegalArgumentException("Suggested Putaway ILPN cannot be blank.");
+        }
+        if (destinationLocation == null || destinationLocation.isBlank()) {
+            throw new IllegalArgumentException("Suggested Putaway destination location cannot be blank.");
+        }
+        if (reasonCode == null || reasonCode.isBlank()) {
+            throw new IllegalArgumentException("Suggested Putaway reason code cannot be blank.");
+        }
+
+        // Step 1: Scan ILPN
+        WebElement scanElement = wait.until(
+                ExpectedConditions.elementToBeClickable(scanContainer));
+
+        type(scanElement, ilpn);
+        pressEnter(scanElement);
+        Thread.sleep(5000);
+
+        report.addReportStepWithScreenshot(
+                StepStatus.PASS,
+                "Scanned ILPN: " + ilpn);
+
+        // Step 2: Click Substitute Location
+        WebElement substituteButton = wait.until(
+                ExpectedConditions.elementToBeClickable(substituteLocationButton));
+
+        click(substituteButton);
+        Thread.sleep(3000);
+
+        report.addReportStepWithScreenshot(
+                StepStatus.PASS,
+                "Clicked Substitute Location for ILPN: " + ilpn);
+
+        // Step 3: Enter Reason Code
+        WebElement reasonCodeElement = wait.until(
+                ExpectedConditions.visibilityOfElementLocated(substituteReasonCodeField));
+
+        type(reasonCodeElement, reasonCode);
+
+        String actualReasonCode = getAttribute(reasonCodeElement, "value");
+
+        if (!reasonCode.equals(actualReasonCode == null ? null : actualReasonCode.trim())) {
+            throw new AssertionError(
+                    "Reason Code validation failed for ILPN " + ilpn
+                            + ". Expected: " + reasonCode
+                            + " | Actual: " + actualReasonCode);
+        }
+
+        report.addReportStepWithScreenshot(
+                StepStatus.PASS,
+                "Entered Reason Code: " + reasonCode + " for ILPN: " + ilpn);
+
+        pressEnter(reasonCodeElement);
+        Thread.sleep(3000);
+
+        // Step 4: Enter Destination Location
+        WebElement locationElement = wait.until(
+                ExpectedConditions.visibilityOfElementLocated(substituteScanLocationField));
+
+        type(locationElement, destinationLocation);
+
+        String actualLocation = getAttribute(locationElement, "value");
+
+        if (!destinationLocation.equals(actualLocation == null ? null : actualLocation.trim())) {
+            throw new AssertionError(
+                    "Substitute Location validation failed for ILPN " + ilpn
+                            + ". Expected: " + destinationLocation
+                            + " | Actual: " + actualLocation);
+        }
+
+        report.addReportStepWithScreenshot(
+                StepStatus.PASS,
+                "Entered Destination Location: " + destinationLocation
+                        + " for ILPN: " + ilpn);
+
+        // Step 5: Submit Destination Location
+        pressEnter(locationElement);
+
+        wait.until(ExpectedConditions.elementToBeClickable(scanContainer));
+
+        report.addReportStepWithScreenshot(
+                StepStatus.PASS,
+                "Submitted Destination Location and returned to Scan Container screen for ILPN: "
+                        + ilpn);
+
+        ScenarioContext.set("substituteILPN", ilpn);
+        ScenarioContext.set("substituteLocation", destinationLocation);
+
+        // Step 6: Final completion
+        report.addReportStepWithScreenshot(
+                StepStatus.PASS,
+                "Suggested Putaway completed for ILPN: " + ilpn
+                        + " | Reason Code: " + reasonCode
+                        + " | Destination Location: " + destinationLocation);
+    }
+
+
+    /** Closes the current WM Mobile child window and restores the parent window. */
+    public void closeSuggestedPutawaySession() {
+        String parentWindowId = ScenarioContext.getString("parentWindowId");
+        String wmMobileWindowId = ScenarioContext.getString("SuggestedPutawayWmMobileWindow");
+
+        try {
+            java.util.Set<String> handles = driver.getWindowHandles();
+            if (wmMobileWindowId != null && handles.contains(wmMobileWindowId)) {
+                driver.switchTo().window(wmMobileWindowId);
+                driver.close();
+            } else if (parentWindowId != null
+                    && handles.contains(parentWindowId)
+                    && !driver.getWindowHandle().equals(parentWindowId)) {
+                // Handles a partial startup failure before the child handle was stored.
+                driver.close();
+            }
+
+            handles = driver.getWindowHandles();
+            if (parentWindowId != null && handles.contains(parentWindowId)) {
+                driver.switchTo().window(parentWindowId);
+            }
+        } finally {
+            ScenarioContext.set("SuggestedPutawayWmMobileWindow", null);
+        }
+    }
+
+    /**
+     * Legacy single-ILPN entry point. Kept unchanged in behavior for any
+     * existing callers; batch processing uses the session methods above.
      */
     public void suggestedPutaway(
             String ilpn,
@@ -6501,8 +6662,6 @@ public class MUPPage extends BasePage {
             throw new IllegalArgumentException("Suggested Putaway reason code cannot be blank.");
         }
 
-        // Existing method handles scan, auto-populated suggested location,
-        // Substitute Location, reason code and destination location entry.
         substituteLocation(ilpn, destinationLocation, reasonCode);
     }
 

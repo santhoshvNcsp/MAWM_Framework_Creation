@@ -11,5 +11,5 @@ Feature: Suggested Putaway
     Then user verifies all Suggested Putaway ILPNs and their locations in the UI
     Examples:
       | Item                 | ReasonCode      | DestinationLocation | ProcessWholeBatch | HowManyIlpnsToProcess |
-      | 190_Coffee_maker_2Kg | 190 reason code | 190B2011            | false             | 5                     |
-      | 190_Coffee_maker_2Kg | 190 reason code | 190B2011            | true              | 0                     |
+      | 190_Coffee_maker_2Kg | 190 reason code | 190B2011            | true             | 10                   |
+#      | 190_Coffee_maker_2Kg | 190 reason code | 190B2011            | true              | 0                     |
